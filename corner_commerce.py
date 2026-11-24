@@ -97,19 +97,50 @@ class Commerce:
             q = q.eq(key, val)
         return q.execute()
 
+    def rpc(self, name, params):
+        # Read scalar/void RPC results directly. Older postgrest-py clients
+        # incorrectly validate these successful responses as lists.
+        url = os.environ['SUPABASE_URL'].rstrip('/') + '/rest/v1/rpc/' + name
+        service_key = os.environ['SUPABASE_SERVICE_KEY']
+        response = requests.post(
+            url,
+            headers={
+                'apikey': service_key,
+                'Authorization': 'Bearer ' + service_key,
+                'Content-Type': 'application/json',
+            },
+            json=params,
+            timeout=(5, 30),
+        )
+        if not response.ok:
+            raise RuntimeError(
+                f'Supabase RPC {name} failed (HTTP {response.status_code}).'
+            )
+        if response.status_code == 204 or not response.content.strip():
+            return None
+        return response.json()
+
     @contextmanager
     def lock(self, key):
         owner = secrets.token_hex(16)
-        if not self.db.rpc('corner_lock', {'p_key': key, 'p_owner': owner, 'p_seconds': 300}).execute().data:
+        acquired = self.rpc(
+            'corner_lock',
+            {'p_key': key, 'p_owner': owner, 'p_seconds': 300},
+        )
+        if acquired is not True:
             raise CommerceError('Another request is finishing. Please try again shortly.', 409)
         try:
             yield
         finally:
-            self.db.rpc('corner_unlock', {'p_key': key, 'p_owner': owner}).execute()
+            self.rpc('corner_unlock', {'p_key': key, 'p_owner': owner})
 
     def rate(self, key, limit=10, seconds=3600):
         digest = hashlib.sha256(key.encode()).hexdigest()
-        if not self.db.rpc('corner_rate', {'p_key': digest, 'p_limit': limit, 'p_seconds': seconds}).execute().data:
+        allowed = self.rpc(
+            'corner_rate',
+            {'p_key': digest, 'p_limit': limit, 'p_seconds': seconds},
+        )
+        if allowed is not True:
             raise CommerceError('Please wait before trying again.', 429)
 
     def uid(self):
@@ -903,7 +934,7 @@ class Commerce:
                 paths=[s['storage_path'] for s in sessions if s.get('storage_path')]
                 # Storage cleanup before DB deletion preserves the list on retries.
                 for i in range(0,len(paths),100):self.db.storage.from_(os.getenv('SUPABASE_BUCKET','audio')).remove(paths[i:i+100])
-                self.db.rpc('corner_delete_account_data',{'p_uid':uid}).execute()
+                self.rpc('corner_delete_account_data', {'p_uid': uid})
                 # Financial records retained, provider marketing contacts not used by this integration.
                 self.db.auth.admin.delete_user(uid)
             return {'message':'Your account was deleted and subscription renewal stopped. Necessary billing/legal records may be retained.'}
