@@ -370,6 +370,8 @@ class Commerce:
         return self.finish_checkout(uid,b,data)
 
     def finish_checkout(self,uid,b,data):
+        data = dict(data)
+        data['managed_payments[enabled]'] = 'false'
         c=self.stripe('POST','checkout/sessions',data,'checkout:'+uid+':'+b['checkout_nonce'])
         b.update(checkout_id=c['id'],checkout_expires_at=iso(dt(c['expires_at'])))
         self.save_billing(b)
