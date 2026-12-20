@@ -113,6 +113,21 @@ class Commerce:
             timeout=(5, 30),
         )
         if not response.ok:
+            if name == 'corner_delete_account_data':
+                try:
+                    failure = response.json()
+                except ValueError:
+                    failure = {}
+
+                if isinstance(failure, dict):
+                    self.app.logger.error(
+                        'Account cleanup RPC failed: HTTP=%s code=%s message=%s hint=%s',
+                        response.status_code,
+                        failure.get('code'),
+                        failure.get('message'),
+                        failure.get('hint'),
+                    )
+
             raise RuntimeError(
                 f'Supabase RPC {name} failed (HTTP {response.status_code}).'
             )
